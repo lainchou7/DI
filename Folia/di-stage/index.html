@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DI Stage</title>
+    <script>
+      // 自定义 scheme 下 localStorage 可能被 WebKit 禁掉（一访问就抛），而 Folia 的
+      // store 层依赖它。真 localStorage 可用时什么都不做；否则换内存版兜底。
+      try {
+        window.localStorage.getItem("__di_probe");
+      } catch (error) {
+        var mem = {};
+        var shim = {
+          getItem: function (k) { return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; },
+          setItem: function (k, v) { mem[k] = String(v); },
+          removeItem: function (k) { delete mem[k]; },
+          clear: function () { mem = {}; },
+          key: function (i) { return Object.keys(mem)[i] !== undefined ? Object.keys(mem)[i] : null; },
+        };
+        Object.defineProperty(shim, "length", { get: function () { return Object.keys(mem).length; } });
+        Object.defineProperty(window, "localStorage", { value: shim, configurable: true });
+        Object.defineProperty(window, "sessionStorage", { value: shim, configurable: true });
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

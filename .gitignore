@@ -1,0 +1,29 @@
+# Local builds and release products
+/DI.app/
+/Build/
+/Releases/
+/Website/
+node_modules/
+/Folia/dist*/
+/Folia/.vite/
+*.tsbuildinfo
+*.dmg
+*.log
+.DS_Store
+
+# Per-machine settings and credentials
+.env
+.env.*
+.dev.vars*
+.dev-credentials/
+*.pem
+*.p12
+*.pfx
+*.key
+*.mobileprovision
+.claude/
+.codex/
+.playwright-cli/
+.workbuddy-ai/
+.vscode/
+.idea/
