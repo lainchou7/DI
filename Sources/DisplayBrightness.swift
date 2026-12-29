@@ -106,6 +106,8 @@ final class DisplayBrightness: ObservableObject {
     private func rebuild() {
         let online = Self.onlineDisplays()
         let previous = Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0) })
+        for id in online { displayGenerations[id, default: 0] += 1 }
+        displayGenerations = displayGenerations.filter { online.contains($0.key) }
         // Display IDs are handed out again after a reconnect, so a channel is only trusted
         // for the display list it was paired against.
         channels = DDCChannel.pair(with: online.filter { CGDisplayIsBuiltin($0) == 0 })
@@ -152,13 +154,15 @@ final class DisplayBrightness: ObservableObject {
     /// reads only now and then — Lain's AOC answered at launch, then went quiet for minutes —
     /// so a failed read is tried again a few times, further apart each time, and what was
     /// last set from DI stands in meanwhile.
-    private func readDDC(_ id: CGDirectDisplayID, attempt: Int = 0) {
+    private func readDDC(_ id: CGDirectDisplayID, attempt: Int = 0, generation: Int? = nil) {
         guard let channel = channels[id] else { return }
+        let generation = generation ?? displayGenerations[id, default: 0]
         lastDDCRead[id] = Date()
         channel.read(DDCChannel.brightness) { [weak self] reply in
             MainActor.assumeIsolated {
                 guard let self, let index = self.displays.firstIndex(where: { $0.id == id }),
-                    self.displays[index].backend == .ddc, self.channels[id] === channel
+                    self.displays[index].backend == .ddc, self.channels[id] === channel,
+                    self.displayGenerations[id] == generation
                 else { return }
                 guard let reply else {
                     self.log.write("ddc read \(id) failed attempt=\(attempt)")
@@ -166,7 +170,9 @@ final class DisplayBrightness: ObservableObject {
                     guard attempt < delays.count else { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt]) {
                         [weak self] in
-                        MainActor.assumeIsolated { self?.readDDC(id, attempt: attempt + 1) }
+                        MainActor.assumeIsolated {
+                            self?.readDDC(id, attempt: attempt + 1, generation: generation)
+                        }
                     }
                     return
                 }
@@ -180,6 +186,9 @@ final class DisplayBrightness: ObservableObject {
     }
 
     private var lastDDCRead: [CGDirectDisplayID: Date] = [:]
+    /// Every screen-parameter rebuild creates a new connection generation. Async DDC replies
+    /// from a removed or reconnected channel must never mutate the new display with the same ID.
+    private var displayGenerations: [CGDirectDisplayID: Int] = [:]
 
     /// Opening something that shows brightness is a good moment to ask a monitor that has
     /// not answered yet — but not more than every half minute.
@@ -214,9 +223,12 @@ final class DisplayBrightness: ObservableObject {
             DisplayServices.setBrightness(level, for: id)
         case .ddc:
             guard let channel = channels[id] else { return }
+            let generation = displayGenerations[id, default: 0]
             let target = UInt16((level * Double(channel.maximum)).rounded())
             channel.write(DDCChannel.brightness, value: target) { [weak self] ok in
-                MainActor.assumeIsolated { self?.ddcWriteFinished(id, ok: ok) }
+                MainActor.assumeIsolated {
+                    self?.ddcWriteFinished(id, generation: generation, ok: ok)
+                }
             }
             saveBrightness(level, for: id)
         case .software:
@@ -236,7 +248,8 @@ final class DisplayBrightness: ObservableObject {
         return next
     }
 
-    private func ddcWriteFinished(_ id: CGDirectDisplayID, ok: Bool) {
+    private func ddcWriteFinished(_ id: CGDirectDisplayID, generation: Int, ok: Bool) {
+        guard displayGenerations[id] == generation else { return }
         if ok {
             ddcFailures[id] = 0
             return

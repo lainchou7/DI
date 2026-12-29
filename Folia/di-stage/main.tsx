@@ -68,7 +68,17 @@ interface DIStatusMsg {
   text: string;
 }
 
-type DIMsg = DITrackMsg | DIClockMsg | DILyricsMsg | DIModeMsg | DIStatusMsg;
+interface DIClearMsg {
+  t: 'clear';
+}
+
+interface DIAudioMsg {
+  t: 'audio';
+  power: number;
+  bands: [number, number, number, number, number];
+}
+
+type DIMsg = DITrackMsg | DIClockMsg | DILyricsMsg | DIModeMsg | DIStatusMsg | DIClearMsg | DIAudioMsg;
 
 interface DIClock {
   positionSec: number;
@@ -152,6 +162,8 @@ const FoliaStageHost: React.FC = () => {
   // 当前歌词属于哪首歌，以及屏幕上是不是已经是真歌词（占位只有一行）。
   const lyricsKeyRef = useRef<string | null>(null);
   const hasRealLyricsRef = useRef(false);
+  const trackKeyRef = useRef<string | null>(null);
+  const lyricsGenerationRef = useRef(0);
 
   const currentTime = useMotionValue(0);
   const audioPower = useMotionValue(0);
@@ -165,6 +177,27 @@ const FoliaStageHost: React.FC = () => {
     () => ({ bass, lowMid, mid, vocal, treble, spectrum }),
     [bass, lowMid, mid, spectrum, treble, vocal],
   );
+
+  const resetTrackState = (nextTrack: DITrackMsg | null) => {
+    lyricsGenerationRef.current += 1;
+    trackKeyRef.current = nextTrack?.seed ?? null;
+    setTrack(nextTrack);
+    setLyrics(null);
+    lyricsKeyRef.current = null;
+    hasRealLyricsRef.current = false;
+    currentLineIndexRef.current = -1;
+    setCurrentLineIndex(-1);
+    clockRef.current = INITIAL_CLOCK;
+    currentTime.set(0);
+    audioPower.set(0);
+    bass.set(0);
+    lowMid.set(0);
+    mid.set(0);
+    vocal.set(0);
+    treble.set(0);
+    setDurationSec(0);
+    setPlaying(false);
+  };
 
   // Swift → JS：window.__diStage.dispatch。页面挂好后向 Swift 报 ready，
   // Swift 会把当前完整快照重推一遍，所以这里不用处理早到的消息。
@@ -182,9 +215,24 @@ const FoliaStageHost: React.FC = () => {
       dispatch: (msg: DIMsg) => {
         try {
           switch (msg.t) {
-            case 'track':
-              setTrack(msg);
+            case 'track': {
+              if (trackKeyRef.current !== msg.seed) resetTrackState(msg);
+              else setTrack(msg);
               break;
+            }
+            case 'clear':
+              resetTrackState(null);
+              break;
+            case 'audio': {
+              const clamp = (value: number) => Math.max(0, Math.min(1, value));
+              audioPower.set(clamp(msg.power));
+              bass.set(clamp(msg.bands[0]));
+              lowMid.set(clamp(msg.bands[1]));
+              mid.set(clamp(msg.bands[2]));
+              vocal.set(clamp(msg.bands[3]));
+              treble.set(clamp(msg.bands[4]));
+              break;
+            }
             case 'clock':
               clockRef.current = {
                 positionSec: msg.pos,
@@ -195,8 +243,11 @@ const FoliaStageHost: React.FC = () => {
               setDurationSec(msg.dur);
               setPlaying(msg.playing);
               break;
-            case 'lyrics':
+            case 'lyrics': {
+              const generation = ++lyricsGenerationRef.current;
+              const expectedKey = msg.key ?? trackKeyRef.current;
               void resolveLyrics(msg).then((data) => {
+                if (generation !== lyricsGenerationRef.current || expectedKey !== trackKeyRef.current) return;
                 if (data) {
                   setLyrics(data);
                   lyricsKeyRef.current = msg.key ?? null;
@@ -208,6 +259,7 @@ const FoliaStageHost: React.FC = () => {
                 // 有 key 却是空/解析失败：留着屏幕上已有的歌词，别把画面清空。
               });
               break;
+            }
             case 'mode':
               setMode(msg.mode);
               break;

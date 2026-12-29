@@ -9,7 +9,6 @@ enum DIAppEnvironment {
 
     static var isDevelopment: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "DIAppFlavor") as? String) == "development"
-            || CommandLine.arguments.contains("--dev")
     }
 
     static var displayName: String {

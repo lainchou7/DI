@@ -60,7 +60,7 @@ npm test --prefix Folia
 ./run-dev.sh
 ```
 
-`run-dev.sh` 会先重建，再以 `--dev` 启动开发模式。如果只想构建普通模式，执行 `DI_BUILD_FLAVOR=user ./build.sh`，产物位于根目录 `DI.app`。脚本不会安装到 `/Applications`。普通源码构建默认使用 development flavor，不启用维护者更新、匿名统计或开机自启；user flavor 需要固定的 `Lain Chou Local Codesign` 身份。
+`run-dev.sh` 会先重建，再以开发模式启动。贡献者构建统一使用 `./build-dev.sh`，产物位于 `Build/Dev/DI.app`，不会安装到 `/Applications`，也不会启用官方更新、匿名统计或开机自启。普通 user flavor 只由受保护的发布脚本生成，不是公开源码的日常构建入口。
 
 ## 数据和权限
 

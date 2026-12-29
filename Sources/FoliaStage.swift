@@ -21,6 +21,7 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
     private var subscriptions: [AnyCancellable] = []
     private var mouseMonitor: Any?
     private var clockTimer: Timer?
+    private var audioTimer: Timer?
     private weak var state: AppState?
     private weak var model: LyricStageModel?
 
@@ -29,7 +30,7 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
     private var pushedLyricsKey: String?
     /// 这个 key 上已经推过真实歌词（非占位）：占位内容不许再覆盖它。
     private var pushedRealLyricsKey: String?
-    private var coverCache: (key: String, url: String)?
+    private var coverCache: (key: String, artwork: NSImage, url: String)?
     /// 页面最后一次心跳的时间：页面里的 rAF 循环死了（WebView 挂起、渲染进程崩了），
     /// 画面会就那么定住不动，从外面看就是「卡住了」。这里盯着心跳，超时就重载页面。
     private var lastHeartbeat = Date.distantPast
@@ -121,6 +122,9 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
         clockTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pushClock(force: false) }
         }
+        audioTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pushAudio() }
+        }
         // 心跳看门狗：页面每 3 秒报一次。页面死了（渲染进程崩、WebView 挂起）画面
         // 就定住不动，看着像卡住——盯住心跳，超过 8 秒没动静就把页面重载一遍。
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
@@ -189,6 +193,8 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
         subscriptions.removeAll()
         clockTimer?.invalidate()
         clockTimer = nil
+        audioTimer?.invalidate()
+        audioTimer = nil
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
         reconcileTimer?.invalidate()
@@ -210,7 +216,7 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.requestLyricsIfNeeded(for: track)
-                    self.pushTrackAndClock()
+                    self.pushTrackAndClock(track)
                 }
             })
         subscriptions.append(
@@ -262,8 +268,11 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
         return state.nowPlaying
     }
 
-    private func pushTrackAndClock() {
-        guard let track = nowPlaying() else { return }
+    private func pushTrackAndClock(_ snapshot: NowPlaying? = nil) {
+        guard let track = snapshot ?? nowPlaying() else {
+            clearStage()
+            return
+        }
         let key = LyricsStore.key(title: track.title, artist: track.artist)
         if key != pushedTrackKey || track.artwork !== pushedArtwork {
             pushedTrackKey = key
@@ -280,21 +289,50 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
             }
             push(payload)
         }
-        pushClock(force: true)
+        pushClock(force: true, snapshot: track)
     }
 
-    private func pushClock(force: Bool) {
-        guard nowPlaying() != nil else { return }
+    private func pushClock(force: Bool, snapshot: NowPlaying? = nil) {
+        guard let track = snapshot ?? nowPlaying() else { return }
         // 锚点式时钟（与 Folia 的 WebLyricClock 同形）：页面自己按墙钟外插，
         // 这里每 0.5 秒校一次准，seek、暂停、换歌都在下一次推送内生效。
         if !force, !ready { return }
-        let track = state!.nowPlaying
         push([
             "t": "clock",
             "pos": track.liveElapsed,
             "dur": track.duration,
             "playing": track.isPlaying,
             "at": Date().timeIntervalSince1970 * 1000,
+        ])
+    }
+
+    private func clearStage() {
+        guard pushedTrackKey.isEmpty == false || pushedArtwork != nil || pushedLyricsKey != nil
+            || pushedRealLyricsKey != nil || pushedLyricsStamp != nil else { return }
+        pushedTrackKey = ""
+        pushedArtwork = nil
+        pushedLyricsKey = nil
+        pushedLyricsStamp = nil
+        pushedRealLyricsKey = nil
+        coverCache = nil
+        push(["t": "clear"])
+    }
+
+    private func pushAudio() {
+        guard ready else { return }
+        let bars = AudioLevels.shared.isLive ? AudioLevels.shared.bars : Array(repeating: 0, count: 6)
+        let values = bars + Array(repeating: CGFloat.zero, count: max(0, 6 - bars.count))
+        let bands: [CGFloat] = [
+            values[0],
+            values[1],
+            (values[2] + values[3]) / 2,
+            values[3],
+            (values[4] + values[5]) / 2,
+        ]
+        push([
+            "t": "audio",
+            "power": min(1, bands.max() ?? 0),
+            "bands": bands.map { min(1, max(0, $0)) },
         ])
     }
 
@@ -390,13 +428,13 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
     private func coverDataURL(for track: NowPlaying) -> String? {
         guard let artwork = track.artwork else { return nil }
         let key = LyricsStore.key(title: track.title, artist: track.artist)
-        if let coverCache, coverCache.key == key { return coverCache.url }
+        if let coverCache, coverCache.key == key, coverCache.artwork === artwork { return coverCache.url }
         guard let tiff = artwork.tiffRepresentation,
             let rep = NSBitmapImageRep(data: tiff),
             let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85])
         else { return nil }
         let url = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
-        coverCache = (key, url)
+        coverCache = (key, artwork, url)
         return url
     }
 

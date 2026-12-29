@@ -8,6 +8,11 @@ cd "$(dirname "$0")"
 BUILD_FLAVOR="${DI_BUILD_FLAVOR:-development}"
 case "$BUILD_FLAVOR" in
     user)
+        if [[ "${DI_RELEASE_BUILD:-}" != "1" ]]; then
+            echo "The user flavor is reserved for the guarded release script." >&2
+            echo "Use ./build-dev.sh for local and contributor builds." >&2
+            exit 2
+        fi
         APP="DI.app"
         DISPLAY_NAME="DI"
         ICON_FILE="AppIcon"

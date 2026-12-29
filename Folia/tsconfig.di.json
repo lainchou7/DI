@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": [
+    "node_modules",
+    "dist",
+    "release",
+    "sync-server",
+    "original",
+    "sources",
+    "test/fixtures/folium-sources",
+    "test/unit/coven",
+    "test/unit/triage",
+    "dist-mods"
+  ]
+}
