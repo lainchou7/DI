@@ -111,6 +111,8 @@ final class DisplayBrightness: ObservableObject {
         // Display IDs are handed out again after a reconnect, so a channel is only trusted
         // for the display list it was paired against.
         channels = DDCChannel.pair(with: online.filter { CGDisplayIsBuiltin($0) == 0 })
+        ddcFailures = ddcFailures.filter { online.contains($0.key) }
+        for id in online where CGDisplayIsBuiltin(id) == 0 { ddcFailures[id] = 0 }
         displays = online.map { id in
             let isBuiltin = CGDisplayIsBuiltin(id) != 0
             // The built-in panel's own name comes back in English ("Built-in Retina

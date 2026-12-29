@@ -215,8 +215,8 @@ final class FoliaStageController: NSObject, WKScriptMessageHandler {
             state.$nowPlaying.sink { [weak self] track in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    self.requestLyricsIfNeeded(for: track)
                     self.pushTrackAndClock(track)
+                    self.requestLyricsIfNeeded(for: track)
                 }
             })
         subscriptions.append(
